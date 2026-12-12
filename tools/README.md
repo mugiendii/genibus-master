@@ -1,16 +1,78 @@
 # PC tools
 
-All three talk to the board's console (USB-serial adapter on PA9/PA10,
-default `/dev/ttyUSB0`, 115200). **Only one program can hold the port**: close
-the VS Code serial monitor and the other apps first. They need `pyserial` and
-`tkinter`; both are in `~/.platformio/penv/bin/python`, and in the system
-Python on this laptop.
+| App | Talks through | Use it for |
+|---|---|---|
+| `geni_diag.py` | **USB-RS485 cable** or the FlowHub board | **Plug in and see**: finds the port, the units and their addresses by itself, recognises the product, live values with trends. Read-only. |
+| `geni_master.py` | FlowHub board | Any GENIbus product: profiles, commands (MP 204 trip/stop/reset), outage logging |
+| `geni_console.py` | FlowHub board | MP 204 console: raw log, command box, MP 204 panel |
+| `bench_log.py` | FlowHub board | MP 204 bench test to spreadsheets (needs `print on`) |
 
-| App | Use it for |
+They need `pyserial` and `tkinter`; both are in `~/.platformio/penv/bin/python`,
+and in the system Python on this laptop. **Only one program can hold a port**:
+close the VS Code serial monitor and the other apps first.
+
+## geni_diag.py: GENIbus Diagnostics
+
+```bash
+python3 tools/geni_diag.py                    # finds everything by itself
+python3 tools/geni_diag.py --port /dev/ttyUSB0
+python3 tools/geni_diag.py --demo             # simulated MP 204 + CUE, no hardware
+```
+
+Wire a USB-RS485 cable to the unit's **A, B and Y** (Y = GND reference) and
+start the app. It then:
+
+1. **Finds the adapter.** Every USB serial port is tried: first as a FlowHub
+   board (its JSON console at 115200), then as an RS-485 cable (GENIbus
+   Connection Requests at 9600 8N1; GENIbus has no other speed or parity).
+   Ports that are busy, silent or answer with damaged data are listed with
+   the likely cause.
+2. **Finds the units.** Connection Requests discover every unit and its
+   address. *Deep scan* also asks each address 32..231 directly, for units
+   that do not answer Connection Requests.
+3. **Recognises the product** from family/type (class 2, IDs 148/149) and
+   loads its profile from `profiles/`. The banner says what it matched;
+   *Device type* overrides it.
+4. **Unknown product?** It reads the unit's own scaling (INFO) for every
+   class 2 ID and shows each value that has a physical unit (V, A, Hz, bar,
+   ...), with multi-byte values joined. Names are unknown until they come from
+   the product's GENIbus functional profile. *Save as draft profile* writes a
+   JSON to start from.
+
+Tabs:
+
+| Tab | Shows |
 |---|---|
-| `geni_master.py` | **Any Grundfos GENIbus product**: scan, pick the profile, live readings, CSV logging |
-| `geni_console.py` | MP 204 console: raw log, command box, MP 204 panel |
-| `bench_log.py` | MP 204 bench test to spreadsheets (needs `print on`) |
+| Live | values grouped by kind, with trend lines; MP 204 status bits one per row; red banner when the unit trips (with the alarm) |
+| Registers | every item: raw bytes, INFO scaling, value; read any class/ID by hand |
+| Log | units found, status/alarm changes, unit stopped answering (power failure or cable) and back |
+| Diagnostics | requests, good replies, no reply, CRC/truncated errors with wiring hints, poll cycle time, raw telegrams |
+
+*Record CSV* writes `logs/diag_addr<N>_<date-time>.csv`.
+
+**Read-only.** It sends GET and INFO requests only: no commands, no
+settings. To trip, stop or reset an MP 204 use `geni_master.py` with the
+FlowHub board.
+
+With the FlowHub board, the app switches the board's own polling off while
+connected (`poll off`), and back on with automatic targeting when it
+disconnects (`poll on`, `target 0`).
+
+Code: `genidiag/protocol.py` (port of `lib/genibus`), `links.py` (RS-485
+cable and FlowHub), `detect.py`, `engine.py` (bus thread), `ui.py`,
+`sim.py` (simulated units). Tests, against the spec vectors and the
+simulator: `python3 -m unittest discover -s tools/tests -v`.
+
+**One-file app** for a PC without Python (build on that OS):
+
+```bash
+pip install pyinstaller pyserial
+pyinstaller --onefile --windowed --name GENIbusDiagnostics \
+  --add-data "tools/profiles:profiles" tools/geni_diag.py
+```
+
+(On Windows use `tools\profiles;profiles`.) **The simulator needs Linux or
+macOS.**
 
 ## geni_master.py: master console
 
